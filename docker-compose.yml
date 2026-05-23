@@ -1,0 +1,26 @@
+services:
+  ipp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: immich-public-proxy:dev
+    container_name: ipp
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      Immich__Url: "http://immich-server:2283"
+      Ipp__Port: "3000"
+      Ipp__AllowDownloadAll: "always"
+    volumes:
+      - ipp-keys:/data/keys
+    # Uncomment when running alongside Immich's compose network:
+    # networks:
+    #   - immich-default
+
+volumes:
+  ipp-keys:
+
+# networks:
+#   immich-default:
+#     external: true

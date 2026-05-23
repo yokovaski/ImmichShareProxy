@@ -1,0 +1,55 @@
+using ImmichPublicProxy.Server.Services;
+
+namespace ImmichPublicProxy.Tests;
+
+public class FilenameSanitizerTests
+{
+    private readonly FilenameSanitizer _sut = new();
+
+    [Theory]
+    [InlineData("image.jpg", "image.jpg")]
+    [InlineData("a/b\\c:d?e*f.png", "a_b_c_d_e_f.png")]
+    [InlineData("  spaced   name.jpg  ", "spaced name.jpg")]
+    [InlineData("..hidden.", "hidden")]
+    public void SanitizeFilename_StripsIllegalCharacters(string input, string expected)
+    {
+        Assert.Equal(expected, _sut.SanitizeFilename(input));
+    }
+
+    [Theory]
+    [InlineData("CON")]
+    [InlineData("nul")]
+    [InlineData("COM1")]
+    public void SanitizeFilename_AppendsUnderscoreForReservedNames(string input)
+    {
+        var result = _sut.SanitizeFilename(input);
+        Assert.EndsWith("_", result);
+    }
+
+    [Fact]
+    public void SanitizeFilename_FallsBackToFile_WhenInputIsEmptyOrWhitespace()
+    {
+        Assert.Equal("file", _sut.SanitizeFilename(""));
+        Assert.Equal("file", _sut.SanitizeFilename("   "));
+        Assert.Equal("file", _sut.SanitizeFilename("///"));
+    }
+
+    [Fact]
+    public void SanitizeFilename_TruncatesOverLongNames()
+    {
+        var name = new string('a', 300) + ".jpg";
+        var result = _sut.SanitizeFilename(name);
+        Assert.True(result.Length <= 254);
+        Assert.EndsWith(".jpg", result);
+    }
+
+    [Fact]
+    public void EnsureUnique_AppendsSuffixForCollisions()
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("photo.jpg", _sut.EnsureUnique("photo.jpg", used));
+        Assert.Equal("photo-1.jpg", _sut.EnsureUnique("photo.jpg", used));
+        Assert.Equal("photo-2.jpg", _sut.EnsureUnique("photo.jpg", used));
+        Assert.Equal("PHOTO-3.jpg", _sut.EnsureUnique("PHOTO.jpg", used));
+    }
+}

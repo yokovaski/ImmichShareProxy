@@ -1,0 +1,44 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+*.swp
+*.swo
+*.log
+.idea/
+
+# Build output
+publish/
+out/
+
+# Frontend
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Vue build → server wwwroot (regenerated)
+src/ImmichPublicProxy.Server/wwwroot/
+
+# Data protection keys (runtime)
+data/
+keys/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.local
+*.local
+
+# Tests
+TestResults/
+coverage/
+*.coverage
+
+# Local verification artifacts (screenshots, sample share dumps)
+verification/

@@ -1,0 +1,67 @@
+using System.Text.RegularExpressions;
+
+namespace ImmichPublicProxy.Server.Services;
+
+public sealed partial class FilenameSanitizer
+{
+    private const int MaxLength = 254;
+
+    private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
+    [GeneratedRegex(@"[\x00-\x1f\x7f<>:""/\\|?*]")]
+    private static partial Regex IllegalCharsRegex();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex CollapseWhitespaceRegex();
+
+    public string SanitizeFilename(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "file";
+
+        var clean = IllegalCharsRegex().Replace(raw, "_");
+        clean = CollapseWhitespaceRegex().Replace(clean, " ").Trim();
+        clean = clean.Trim('.', ' ');
+
+        if (string.IsNullOrEmpty(clean) || clean.All(c => c == '_')) clean = "file";
+
+        var ext = Path.GetExtension(clean);
+        var stem = Path.GetFileNameWithoutExtension(clean);
+
+        if (ReservedNames.Contains(stem))
+        {
+            stem += "_";
+        }
+
+        var combined = stem + ext;
+        if (combined.Length > MaxLength)
+        {
+            var available = MaxLength - ext.Length;
+            if (available < 1) available = 1;
+            combined = stem[..Math.Min(stem.Length, available)] + ext;
+        }
+        return combined;
+    }
+
+    /// <summary>
+    /// Returns a unique filename within the given set by appending "-1", "-2", ... before the extension.
+    /// Adds the chosen name to <paramref name="usedNames"/>.
+    /// </summary>
+    public string EnsureUnique(string filename, HashSet<string> usedNames)
+    {
+        if (usedNames.Add(filename)) return filename;
+
+        var ext = Path.GetExtension(filename);
+        var stem = Path.GetFileNameWithoutExtension(filename);
+        for (var i = 1; i < int.MaxValue; i++)
+        {
+            var candidate = $"{stem}-{i}{ext}";
+            if (usedNames.Add(candidate)) return candidate;
+        }
+        throw new InvalidOperationException("Unable to generate unique filename");
+    }
+}
