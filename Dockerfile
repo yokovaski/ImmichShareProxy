@@ -32,6 +32,7 @@ RUN addgroup -S ipp && adduser -S ipp -G ipp \
 COPY --from=server-build --chown=ipp:ipp /app ./
 USER ipp
 ENV ASPNETCORE_URLS=http://+:3000
+ENV Ipp__DataProtectionKeysPath=/data/keys
 ENV DOTNET_RUNNING_IN_CONTAINER=true
 EXPOSE 3000
 ENTRYPOINT ["dotnet", "ImmichPublicProxy.Server.dll"]
