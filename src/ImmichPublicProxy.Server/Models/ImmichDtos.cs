@@ -31,6 +31,10 @@ public sealed class AssetDto
     [JsonPropertyName("fileCreatedAt")]
     public string? FileCreatedAt { get; set; }
 
+    /// <summary>The photographer's wall clock; the "Z" it ends in is nominal.</summary>
+    [JsonPropertyName("localDateTime")]
+    public string? LocalDateTime { get; set; }
+
     [JsonPropertyName("type")]
     public AssetType Type { get; set; }
 

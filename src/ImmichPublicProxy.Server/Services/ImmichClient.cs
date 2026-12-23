@@ -300,6 +300,50 @@ public sealed partial class ImmichClient
         return AssetStreamResult.FromResponse(res, stream);
     }
 
+    /// <summary>
+    /// Streams an asset for download: the original, or for HEIC/HEIF the full-size JPEG when asked for and available.
+    /// Needs an asset with its details (<see cref="GetAssetMetaAsync"/>). The response's content type tells which it is.
+    /// </summary>
+    public async Task<AssetStreamResult> StreamDownloadAsync(
+        AssetDto asset, string key, KeyType keyType, string? authCookie, bool heicAsJpeg, string? range = null,
+        CancellationToken ct = default)
+    {
+        if (heicAsJpeg && IsHeic(asset))
+        {
+            var jpeg = await TryStreamFullSizeJpegAsync(asset, key, keyType, authCookie, range, ct);
+            if (jpeg is not null) return jpeg;
+            _logger.LogWarning("No full-size JPEG for asset {AssetId}, sending the original HEIC. " +
+                "Immich's Generate Thumbnails job (Missing) creates it.", asset.Id);
+        }
+
+        return await StreamAssetAsync(asset, key, keyType, authCookie, ImageSize.Original, range,
+            downloadOriginalPhoto: true, ct);
+    }
+
+    private async Task<AssetStreamResult?> TryStreamFullSizeJpegAsync(
+        AssetDto asset, string key, KeyType keyType, string? authCookie, string? range, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BuildPath(
+            $"assets/{Uri.EscapeDataString(asset.Id)}/thumbnail", ShareParams(keyType, key).Append(("size", "fullsize"))));
+        AddAuthCookie(req, authCookie);
+        if (!string.IsNullOrEmpty(range)) req.Headers.TryAddWithoutValidation("Range", range);
+
+        var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+
+        // Without a full-size file Immich redirects to the preview: also a JPEG, but a small one. The final URL tells.
+        var isFullSize = res.RequestMessage?.RequestUri?.Query.Contains("size=fullsize", StringComparison.Ordinal) == true;
+        if (!res.IsSuccessStatusCode || !isFullSize || res.Content.Headers.ContentType?.MediaType != "image/jpeg")
+        {
+            res.Dispose();
+            return null;
+        }
+        return AssetStreamResult.FromResponse(res, await res.Content.ReadAsStreamAsync(ct));
+    }
+
+    private static bool IsHeic(AssetDto asset) =>
+        asset.OriginalMimeType?.ToLowerInvariant() is "image/heic" or "image/heif"
+        || Path.GetExtension(asset.OriginalFileName)?.ToLowerInvariant() is ".heic" or ".heif" or ".hif";
+
     private static (string subpath, string? sizeQuery) ResolveAssetPath(AssetDto asset, ImageSize size, bool downloadOriginalPhoto)
     {
         if (asset.Type == AssetType.Video)

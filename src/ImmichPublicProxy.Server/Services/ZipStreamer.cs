@@ -1,3 +1,4 @@
+using System.Globalization;
 using ICSharpCode.SharpZipLib.Zip;
 using ImmichPublicProxy.Server.Models;
 using ImmichPublicProxy.Server.Options;
@@ -66,45 +67,36 @@ public sealed class ZipStreamer(
         {
             ct.ThrowIfCancellationRequested();
 
-            var name = sanitizer.SanitizeFilename(await GetFileNameAsync(asset, share, requestedKey, ct));
-            name = sanitizer.EnsureUnique(name, usedNames);
-
-            var entry = new ZipEntry(name)
-            {
-                CompressionMethod = CompressionMethod.Stored,
-                DateTime = DateTime.UtcNow,
-            };
-
+            // Open the source before adding the entry: what Immich sends decides the name, and a photo that cannot be
+            // fetched should not leave an empty file in the zip.
+            AssetDto details;
+            AssetStreamResult source;
             try
             {
-                zip.PutNextEntry(entry);
+                details = await GetDetailsAsync(asset, share, requestedKey, ct);
+                source = await immich.StreamDownloadAsync(
+                    details, requestedKey, share.KeyType, share.AuthCookie, _ipp.HeicAsJpeg, range: null, ct);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is ImmichException or HttpRequestException
+                || (ex is OperationCanceledException && !ct.IsCancellationRequested)) // Immich timed out
             {
-                logger.LogWarning(ex, "Failed to create zip entry for asset {AssetId}", asset.Id);
+                logger.LogWarning(ex, "Asset {AssetId} left out of the zip", asset.Id);
                 continue;
             }
 
-            try
+            await using (source)
             {
-                await using var stream = await immich.StreamAssetAsync(
-                    asset, requestedKey, share.KeyType, share.AuthCookie,
-                    ImageSize.Original,
-                    range: null,
-                    downloadOriginalPhoto: true,
-                    ct);
+                var name = sanitizer.SanitizeFilename(details.OriginalFileName ?? details.Id);
+                name = sanitizer.EnsureUnique(FilenameSanitizer.MatchExtension(name, source.ContentType), usedNames);
 
-                await stream.Stream.CopyToAsync(zip, 64 * 1024, ct);
+                zip.PutNextEntry(new ZipEntry(name)
+                {
+                    CompressionMethod = CompressionMethod.Stored,
+                    DateTime = TakenAt(details),
+                });
+                // A failure from here on ends the download: carrying on would deliver a damaged photo as if it were fine.
+                await source.Stream.CopyToAsync(zip, 64 * 1024, ct);
                 zip.CloseEntry();
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to write asset {AssetId} to zip", asset.Id);
-                continue;
             }
 
             await response.Body.FlushAsync(ct);
@@ -113,22 +105,19 @@ public sealed class ZipStreamer(
         zip.Finish();
     }
 
-    // The assets of an album share come without a file name.
-    private async Task<string> GetFileNameAsync(
-        AssetDto asset, SharedLinkResult share, string requestedKey, CancellationToken ct)
-    {
-        if (asset.OriginalFileName is { Length: > 0 } known) return known;
-        try
-        {
-            var meta = await immich.GetAssetMetaAsync(asset.Id, requestedKey, share.KeyType, share.AuthCookie, ct);
-            return meta.OriginalFileName ?? asset.Id;
-        }
-        catch (ImmichException ex)
-        {
-            logger.LogWarning(ex, "No file name for asset {AssetId}", asset.Id);
-            return asset.Id;
-        }
-    }
+    // The assets of an album share come without a file name and type.
+    private async Task<AssetDto> GetDetailsAsync(
+        AssetDto asset, SharedLinkResult share, string requestedKey, CancellationToken ct) =>
+        asset.OriginalMimeType is { Length: > 0 }
+            ? asset
+            : await immich.GetAssetMetaAsync(asset.Id, requestedKey, share.KeyType, share.AuthCookie, ct);
+
+    // Immich's JPEGs carry no date, so the date of the file is the only one the receiver gets.
+    private static DateTime TakenAt(AssetDto asset) =>
+        DateTimeOffset.TryParse(asset.LocalDateTime ?? asset.FileCreatedAt, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out var taken) && taken.Year is >= 1980 and <= 2107 // what a zip can hold
+            ? taken.DateTime
+            : DateTime.UtcNow;
 
     private static string BuildArchiveName(SharedLinkDto link, string requestedKey)
     {

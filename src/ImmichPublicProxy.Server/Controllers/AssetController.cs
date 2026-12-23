@@ -82,14 +82,16 @@ public sealed class AssetController(
         // image thumbnail/preview for videos too, and original on a video asset streams the video binary.
         if (routeType == AssetType.Video && asset.Type != AssetType.Video) return NotFound();
 
+        var isDownload = size == ImageSize.Original && _ipp.DownloadOriginalPhoto && routeType == AssetType.Image;
         AssetStreamResult stream;
         try
         {
-            stream = await immich.StreamAssetAsync(
-                asset, key, keyType, share.AuthCookie, size,
-                range: Request.Headers.Range.ToString(),
-                downloadOriginalPhoto: _ipp.DownloadOriginalPhoto,
-                ct);
+            // Photo route + original size = download, also for a video. The other cases show it in the gallery.
+            var range = Request.Headers.Range.ToString();
+            stream = isDownload
+                ? await immich.StreamDownloadAsync(asset, key, keyType, share.AuthCookie, _ipp.HeicAsJpeg, range, ct)
+                : await immich.StreamAssetAsync(
+                    asset, key, keyType, share.AuthCookie, size, range, _ipp.DownloadOriginalPhoto, ct);
         }
         catch (AssetNotAvailableException ex)
         {
@@ -109,11 +111,11 @@ public sealed class AssetController(
         if (stream.ContentRange is { Length: > 0 } cr) Response.Headers.ContentRange = cr;
         if (stream.CacheControl is { Length: > 0 } cc) Response.Headers.CacheControl = cc;
 
-        // Photo route + original size = download (attachment). Video route = inline playback.
-        if (size == ImageSize.Original && _ipp.DownloadOriginalPhoto && routeType == AssetType.Image)
+        if (isDownload)
         {
             var name = sanitizer.SanitizeFilename(asset.OriginalFileName ?? asset.Id);
-            Response.Headers.ContentDisposition = FilenameSanitizer.AttachmentHeader(name);
+            Response.Headers.ContentDisposition =
+                FilenameSanitizer.AttachmentHeader(FilenameSanitizer.MatchExtension(name, stream.ContentType));
         }
 
         await stream.Stream.CopyToAsync(Response.Body, 64 * 1024, ct);

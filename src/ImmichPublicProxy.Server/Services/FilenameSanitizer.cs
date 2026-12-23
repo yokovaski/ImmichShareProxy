@@ -66,6 +66,28 @@ public sealed partial class FilenameSanitizer
     }
 
     /// <summary>
+    /// Gives a file the extension of what is really sent: a HEIC photo can go out as JPEG, and a video as the MP4
+    /// that Immich made of it.
+    /// </summary>
+    public static string MatchExtension(string fileName, string contentType)
+    {
+        var (extension, alsoFine) = contentType.Split(';', 2)[0].Trim().ToLowerInvariant() switch
+        {
+            "image/jpeg" => (".jpg", new[] { ".jpeg", ".jpe", ".jfif", ".insp" }),
+            "video/mp4" => (".mp4", new[] { ".m4v", ".insv" }),
+            _ => (null, []),
+        };
+        var current = Path.GetExtension(fileName);
+        if (extension is null
+            || current.Equals(extension, StringComparison.OrdinalIgnoreCase)
+            || alsoFine.Contains(current, StringComparer.OrdinalIgnoreCase))
+        {
+            return fileName;
+        }
+        return Path.GetFileNameWithoutExtension(fileName) + extension;
+    }
+
+    /// <summary>
     /// Content-Disposition for a download. Headers are ASCII only, so a name with accents or emoji also needs the
     /// encoded <c>filename*</c> form; sent as is, it makes Kestrel fail the whole response.
     /// </summary>

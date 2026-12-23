@@ -24,6 +24,12 @@ public sealed class IppOptions
 
     public bool DownloadOriginalPhoto { get; set; } = true;
 
+    /// <summary>
+    /// Download HEIC/HEIF photos as the full-size JPEG that Immich generates (Image Settings > full-size image).
+    /// A photo without one is downloaded as the original.
+    /// </summary>
+    public bool HeicAsJpeg { get; set; } = true;
+
     public string DownloadedFilename { get; set; } = "title";
 
     public bool AllowSlugLinks { get; set; } = true;
