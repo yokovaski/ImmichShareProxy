@@ -29,6 +29,7 @@ public class SharePasswordStoreTests
         var setCookie = responseCtx.Response.Headers.SetCookie.ToString();
         Assert.NotEmpty(setCookie);
         Assert.Contains(SharePasswordStore.CookiePrefix + shareKey, setCookie);
+        Assert.Contains("path=/;", setCookie); // also covers /api/share, where the gallery gets its data
 
         var cookieValue = setCookie.Split(';')[0].Split('=', 2)[1];
 

@@ -44,22 +44,59 @@ public sealed class AssetDto
     public ExifInfoDto? ExifInfo { get; set; }
 }
 
-public sealed class AlbumDto
+/// <summary>One month of an album, from <c>GET /timeline/buckets</c>.</summary>
+public sealed class TimeBucketDto
+{
+    [JsonPropertyName("timeBucket")]
+    public string TimeBucket { get; set; } = string.Empty;
+}
+
+/// <summary>The assets of one bucket, from <c>GET /timeline/bucket</c>: one array per field, all in the same order.</summary>
+public sealed class TimeBucketAssetsDto
 {
     [JsonPropertyName("id")]
-    public string Id { get; set; } = string.Empty;
+    public List<string> Ids { get; set; } = new();
 
-    [JsonPropertyName("albumName")]
-    public string? AlbumName { get; set; }
+    [JsonPropertyName("isImage")]
+    public List<bool> IsImage { get; set; } = new();
 
-    [JsonPropertyName("description")]
-    public string? Description { get; set; }
+    [JsonPropertyName("isTrashed")]
+    public List<bool> IsTrashed { get; set; } = new();
 
-    [JsonPropertyName("order")]
-    public string? Order { get; set; }
+    [JsonPropertyName("fileCreatedAt")]
+    public List<string> FileCreatedAt { get; set; } = new();
 
-    [JsonPropertyName("assets")]
-    public List<AssetDto> Assets { get; set; } = new();
+    [JsonPropertyName("visibility")]
+    public List<string> Visibility { get; set; } = new();
+
+    /// <summary>Width / height as displayed, so with the EXIF rotation applied.</summary>
+    [JsonPropertyName("ratio")]
+    public List<double> Ratio { get; set; } = new();
+
+    public IEnumerable<AssetDto> ToAssets() => Ids.Select((id, i) =>
+    {
+        var type = IsImage.ElementAtOrDefault(i) ? AssetType.Image : AssetType.Video;
+        return new AssetDto
+        {
+            Id = id,
+            Type = type,
+            IsTrashed = IsTrashed.ElementAtOrDefault(i),
+            FileCreatedAt = FileCreatedAt.ElementAtOrDefault(i),
+            Visibility = Visibility.ElementAtOrDefault(i),
+            ExifInfo = Dimensions(Ratio.ElementAtOrDefault(i), type),
+        };
+    });
+
+    // The gallery needs a size for its layout and zoom, but the timeline only has the ratio.
+    private static ExifInfoDto? Dimensions(double ratio, AssetType type)
+    {
+        if (!double.IsFinite(ratio) || ratio <= 0) return null;
+        var longEdge = type == AssetType.Video ? 1920 : 4032;
+        var shortEdge = Math.Max(1, (int)Math.Round(longEdge * Math.Min(ratio, 1 / ratio)));
+        return ratio >= 1
+            ? new ExifInfoDto { ImageWidth = longEdge, ImageHeight = shortEdge }
+            : new ExifInfoDto { ImageWidth = shortEdge, ImageHeight = longEdge };
+    }
 }
 
 public sealed class SharedLinkAlbumDto

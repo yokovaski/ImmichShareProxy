@@ -50,7 +50,7 @@ public sealed class AssetController(
         SharedLinkResult share;
         try
         {
-            share = await immich.GetSharedLinkAsync(key, password, keyType, ct);
+            share = await immich.GetSharedLinkAsync(key, password, keyType, includeAlbumAssets: false, ct);
         }
         catch (PasswordRequiredException) { return Unauthorized(); }
         catch (InvalidPasswordException) { return Unauthorized(); }
@@ -62,7 +62,20 @@ public sealed class AssetController(
             return StatusCode(StatusCodes.Status502BadGateway);
         }
 
-        var asset = share.Link.Assets.FirstOrDefault(a => a.Id == id);
+        AssetDto? asset;
+        try
+        {
+            // Immich answers only for assets that belong to the share.
+            asset = share.Link.Type == AlbumType.Album
+                ? await immich.GetAssetMetaAsync(id, key, keyType, share.AuthCookie, ct)
+                : share.Link.Assets.FirstOrDefault(a => a.Id == id);
+        }
+        catch (AssetNotAvailableException) { return NotFound(); }
+        catch (ImmichUnavailableException ex)
+        {
+            logger.LogError(ex, "Immich unreachable while looking up asset {AssetId}", id);
+            return StatusCode(StatusCodes.Status502BadGateway);
+        }
         if (asset is null) return NotFound();
 
         // /share/video route: only video assets. /share/photo route: any asset — Immich serves
@@ -73,7 +86,7 @@ public sealed class AssetController(
         try
         {
             stream = await immich.StreamAssetAsync(
-                asset, key, keyType, password, size,
+                asset, key, keyType, share.AuthCookie, size,
                 range: Request.Headers.Range.ToString(),
                 downloadOriginalPhoto: _ipp.DownloadOriginalPhoto,
                 ct);
@@ -100,7 +113,7 @@ public sealed class AssetController(
         if (size == ImageSize.Original && _ipp.DownloadOriginalPhoto && routeType == AssetType.Image)
         {
             var name = sanitizer.SanitizeFilename(asset.OriginalFileName ?? asset.Id);
-            Response.Headers.ContentDisposition = $"attachment; filename=\"{name}\"";
+            Response.Headers.ContentDisposition = FilenameSanitizer.AttachmentHeader(name);
         }
 
         await stream.Stream.CopyToAsync(Response.Body, 64 * 1024, ct);

@@ -92,10 +92,10 @@ Docker: `docker compose up --build`.
 
 ## Key service contracts
 
-- `ImmichClient` (typed `HttpClient`): exposes `PingAsync`, `GetSharedLinkAsync`, `GetAlbumAsync`, `GetAssetMetaAsync`, `StreamAssetAsync`. Throws `ShareNotFoundException`, `ShareExpiredException`, `PasswordRequiredException`, `InvalidPasswordException`, `AssetNotAvailableException`, `ImmichUnavailableException`. Password is **query param** named `password`, NOT header. Key/slug is `key=` or `slug=` per `KeyType`. Static helpers `IsValidShareKey`/`IsValidAssetId` use upstream regexes.
+- `ImmichClient` (typed `HttpClient`): exposes `PingAsync`, `GetSharedLinkAsync`, `GetAssetMetaAsync`, `StreamAssetAsync`. Throws `ShareNotFoundException`, `ShareExpiredException`, `PasswordRequiredException`, `InvalidPasswordException`, `AssetNotAvailableException`, `ImmichUnavailableException`. Written for Immich 3 and 4: an album's assets come from `/timeline/buckets` + `/timeline/bucket` (no file name; `GetAssetMetaAsync` has it), and the password goes to `POST /shared-links/login`, whose cookie (`SharedLinkResult.AuthCookie`) is sent with later requests. Immich checks the password only on `/shared-links/me`, NOT on asset endpoints, so always call `GetSharedLinkAsync` before serving an asset. The HTTP handler has `UseCookies = false`: a shared cookie jar would leak one visitor's login to all. Key/slug is `key=` or `slug=` per `KeyType`. Static helpers `IsValidShareKey`/`IsValidAssetId` use upstream regexes.
 - `ShareMapper`: Immich `SharedLinkDto` → SPA `ShareResponse`. Applies `Ipp:ShowGalleryTitle/Description/ShowMetadata`, computes effective `AllowDownloadAll` from `DownloadAll` enum + Immich's per-share `allowDownload`. Builds asset URLs (`/share/photo/{key}/{id}/{size}`). Resolves width/height from `exifInfo.exifImageWidth/Height` w/ orientation swap, defaults `4032x3024` (image) or `1920x1080` (video).
 - `ZipStreamer.StreamAsync`: `DisableBuffering` → `StartAsync` → `ZipArchive(Response.Body, Create, leaveOpen: true)` → per-asset `CompressionLevel.NoCompression` → flush after each entry. Filename collisions: `FilenameSanitizer.EnsureUnique` appends `-1`, `-2`. **Critical**: keep `leaveOpen: true` and `NoCompression` (photos/videos are already compressed; CPU savings outweigh size).
-- `SharePasswordStore`: cookie `ipp_s_{shareKey}`, value = `IDataProtector.Protect(base64(utf8(password)))`, `HttpOnly` + `SameSite=Strict` + `Secure` when HTTPS, `Path=/share`, `MaxAge=1h`. Purpose string `ipp.share-password.v1` — don't change without a migration story. Keys persisted at `Ipp:DataProtectionKeysPath` (default `{baseDir}/data/keys`; Docker volume `/data/keys`).
+- `SharePasswordStore`: cookie `ipp_s_{shareKey}`, value = `IDataProtector.Protect(base64(utf8(password)))`, `HttpOnly` + `SameSite=Strict` + `Secure` when HTTPS, `Path=/`, `MaxAge=1h`. Purpose string `ipp.share-password.v1` — don't change without a migration story. Keys persisted at `Ipp:DataProtectionKeysPath` (default `{baseDir}/data/keys`; Docker volume `/data/keys`).
 - `FilenameSanitizer`: strips `[\x00-\x1f\x7f<>:"/\\|?*]`, trims `. `, appends `_` for Windows reserved names (CON/PRN/...), 254-char cap. Falls back to `"file"` if result is empty or all underscores.
 
 ## Config schema
@@ -135,12 +135,14 @@ Env override: `Immich__Url`, `Ipp__AllowDownloadAll`, etc. (`__` is the section 
 
 ## Tests
 
-Run: `dotnet test ImmichPublicProxy.slnx`. 25 tests across 3 suites:
+Run: `dotnet test ImmichPublicProxy.slnx`. Three suites:
 - `FilenameSanitizerTests` — character stripping, reserved names, truncation, collision suffixes.
 - `SharePasswordStoreTests` — `IDataProtector` round-trip via `DefaultHttpContext`.
 - `ImmichClientTests` — uses `StubHttpMessageHandler` to assert 200/401/album-expansion/trash-filter/query-param plumbing.
 
 No frontend tests yet.
+
+CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`: server tests, client type check and build, and a Docker image that must build and start.
 
 ## Pending / known gaps
 
@@ -157,7 +159,7 @@ No frontend tests yet.
 - Tailwind v4 uses CSS-first config — there is no `tailwind.config.ts`. Content scanning is automatic from imports in `style.css`.
 - `dotnet build` on `ImmichPublicProxy.sln` fails — file is `.slnx`. Use that exact extension.
 - `Microsoft.AspNetCore.DataProtection` namespace is required for `PersistKeysToFileSystem` (otherwise CS1061 on `IDataProtectionBuilder`).
-- Cookie path is `/share` — assets and downloads only. Don't widen without auditing CSRF.
+- Cookie path is `/`: the gallery loads from `/api/share` and `/api/s`, and slug downloads are under `/s`. All of these are reads, and the cookie is `SameSite=Strict`.
 - Immich's 401 response is ambiguous (`Password required` vs `Invalid share key`/`Invalid share slug`); `ImmichClient` distinguishes by `message` field. Don't simplify this branch.
 - For video Range, `ImmichClient` defaults to 2.5 MB chunks when client sends no Range — matches IPP behavior, keeps Immich responsive for big files.
 - `ZipStreamer` keeps `leaveOpen: true` so disposing the archive flushes the central directory but doesn't close `Response.Body` (Kestrel still needs to write trailers).

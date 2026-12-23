@@ -26,7 +26,6 @@ public sealed class ZipStreamer(
         HttpContext context,
         SharedLinkResult share,
         string requestedKey,
-        string? password,
         CancellationToken ct)
     {
         var link = share.Link;
@@ -47,7 +46,7 @@ public sealed class ZipStreamer(
         var response = context.Response;
         response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = "application/zip";
-        response.Headers.ContentDisposition = $"attachment; filename=\"{archiveName}\"";
+        response.Headers.ContentDisposition = FilenameSanitizer.AttachmentHeader(archiveName);
         response.Headers.CacheControl = "no-store";
 
         await response.StartAsync(ct);
@@ -67,7 +66,7 @@ public sealed class ZipStreamer(
         {
             ct.ThrowIfCancellationRequested();
 
-            var name = sanitizer.SanitizeFilename(asset.OriginalFileName ?? asset.Id);
+            var name = sanitizer.SanitizeFilename(await GetFileNameAsync(asset, share, requestedKey, ct));
             name = sanitizer.EnsureUnique(name, usedNames);
 
             var entry = new ZipEntry(name)
@@ -89,7 +88,7 @@ public sealed class ZipStreamer(
             try
             {
                 await using var stream = await immich.StreamAssetAsync(
-                    asset, requestedKey, share.KeyType, password,
+                    asset, requestedKey, share.KeyType, share.AuthCookie,
                     ImageSize.Original,
                     range: null,
                     downloadOriginalPhoto: true,
@@ -112,6 +111,23 @@ public sealed class ZipStreamer(
         }
 
         zip.Finish();
+    }
+
+    // The assets of an album share come without a file name.
+    private async Task<string> GetFileNameAsync(
+        AssetDto asset, SharedLinkResult share, string requestedKey, CancellationToken ct)
+    {
+        if (asset.OriginalFileName is { Length: > 0 } known) return known;
+        try
+        {
+            var meta = await immich.GetAssetMetaAsync(asset.Id, requestedKey, share.KeyType, share.AuthCookie, ct);
+            return meta.OriginalFileName ?? asset.Id;
+        }
+        catch (ImmichException ex)
+        {
+            logger.LogWarning(ex, "No file name for asset {AssetId}", asset.Id);
+            return asset.Id;
+        }
     }
 
     private static string BuildArchiveName(SharedLinkDto link, string requestedKey)

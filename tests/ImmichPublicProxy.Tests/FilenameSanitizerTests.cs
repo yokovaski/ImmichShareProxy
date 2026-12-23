@@ -52,4 +52,16 @@ public class FilenameSanitizerTests
         Assert.Equal("photo-2.jpg", _sut.EnsureUnique("photo.jpg", used));
         Assert.Equal("PHOTO-3.jpg", _sut.EnsureUnique("PHOTO.jpg", used));
     }
+
+    [Theory]
+    [InlineData("IMG_1.jpg", "filename=IMG_1.jpg")]
+    [InlineData("foto één 🎉.jpg", "filename*=UTF-8''foto%20%C3%A9%C3%A9n%20%F0%9F%8E%89.jpg")]
+    public void AttachmentHeader_IsAsciiAndKeepsTheName(string name, string expected)
+    {
+        var header = FilenameSanitizer.AttachmentHeader(name);
+
+        Assert.StartsWith("attachment", header);
+        Assert.Contains(expected, header);
+        Assert.True(header.All(char.IsAscii));
+    }
 }
