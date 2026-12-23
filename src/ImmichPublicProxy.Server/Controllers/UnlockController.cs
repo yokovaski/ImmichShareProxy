@@ -34,7 +34,7 @@ public sealed class UnlockController(
 
         try
         {
-            _ = await immich.GetSharedLinkAsync(body.Key, body.Password, keyType, ct);
+            _ = await immich.GetSharedLinkAsync(body.Key, body.Password, keyType, includeAlbumAssets: false, ct);
         }
         catch (InvalidPasswordException)
         {

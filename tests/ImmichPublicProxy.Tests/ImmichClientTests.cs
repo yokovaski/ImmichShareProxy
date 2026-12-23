@@ -78,41 +78,64 @@ public class ImmichClientTests
             client.GetSharedLinkAsync("abc", password: null));
     }
 
+    private const string AlbumLink =
+        """
+        {
+          "key": "abc", "type": "ALBUM", "assets": [], "expiresAt": null,
+          "album": { "id": "album-1", "albumName": "Trip", "order": "asc" }
+        }
+        """;
+
     [Fact]
-    public async Task GetSharedLink_PopulatesAssetsFromAlbum_WhenLinkTypeIsAlbum()
+    public async Task GetSharedLink_ListsAlbumAssetsFromTimeline()
     {
         var handler = new StubHttpMessageHandler(req =>
         {
-            if (req.RequestUri!.AbsolutePath.EndsWith("/shared-links/me"))
-            {
+            var url = req.RequestUri!;
+            if (url.AbsolutePath.EndsWith("/shared-links/me"))
+                return StubHttpMessageHandler.Json(HttpStatusCode.OK, AlbumLink);
+            if (url.AbsolutePath.EndsWith("/timeline/buckets"))
                 return StubHttpMessageHandler.Json(HttpStatusCode.OK,
-                    """
-                    {
-                      "key": "abc",
-                      "type": "ALBUM",
-                      "assets": [],
-                      "expiresAt": null,
-                      "album": { "id": "album-1", "albumName": "Trip" }
-                    }
-                    """);
-            }
-            return StubHttpMessageHandler.Json(HttpStatusCode.OK,
-                """
-                {
-                  "id": "album-1",
-                  "albumName": "Trip",
-                  "assets": [
-                    { "id": "22222222-2222-2222-2222-222222222222", "type": "VIDEO", "isTrashed": false }
-                  ]
-                }
-                """);
+                    """[{ "timeBucket": "2026-06-01", "count": 2 }, { "timeBucket": "2026-05-01", "count": 2 }]""");
+            return StubHttpMessageHandler.Json(HttpStatusCode.OK, url.Query.Contains("2026-06-01T00")
+                ? """
+                  { "id": ["c", "x"], "isImage": [false, true], "isTrashed": [false, true], "ratio": [1.5, 1],
+                    "fileCreatedAt": ["2026-06-02T10:00:00", "2026-06-03T10:00:00"], "visibility": ["timeline", "timeline"] }
+                  """
+                : """
+                  { "id": ["b", "a"], "isImage": [true, true], "isTrashed": [false, false], "ratio": [0.75, 1.333],
+                    "fileCreatedAt": ["2026-05-31T10:00:00", "2026-05-30T10:00:00"], "visibility": ["timeline", "timeline"] }
+                  """);
         });
 
-        var client = BuildClient(handler);
-        var result = await client.GetSharedLinkAsync("abc", password: null);
+        var result = await BuildClient(handler).GetSharedLinkAsync("abc", password: null);
 
-        Assert.Single(result.Link.Assets);
-        Assert.Equal(AssetType.Video, result.Link.Assets[0].Type);
+        Assert.Equal(["a", "b", "c"], result.Link.Assets.Select(a => a.Id));
+        Assert.Equal(AssetType.Video, result.Link.Assets[2].Type);
+        Assert.Equal((3024, 4032), (result.Link.Assets[1].ExifInfo!.ImageWidth, result.Link.Assets[1].ExifInfo!.ImageHeight));
+        Assert.All(handler.Requests.Skip(1), r => Assert.Contains("albumId=album-1", r.RequestUri!.Query));
+    }
+
+    [Fact]
+    public async Task GetSharedLink_Fails_WhenPartOfTheAlbumCannotBeListed()
+    {
+        var handler = new StubHttpMessageHandler(req =>
+            req.RequestUri!.AbsolutePath.EndsWith("/shared-links/me") ? StubHttpMessageHandler.Json(HttpStatusCode.OK, AlbumLink)
+            : req.RequestUri.AbsolutePath.EndsWith("/timeline/buckets") ? StubHttpMessageHandler.Json(HttpStatusCode.OK, """[{ "timeBucket": "2026-06-01" }]""")
+            : StubHttpMessageHandler.Json(HttpStatusCode.InternalServerError, "{}"));
+
+        await Assert.ThrowsAsync<ImmichUnavailableException>(() =>
+            BuildClient(handler).GetSharedLinkAsync("abc", password: null));
+    }
+
+    [Fact]
+    public async Task GetSharedLink_SkipsAlbumListing_WhenNotAsked()
+    {
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(HttpStatusCode.OK, AlbumLink));
+
+        await BuildClient(handler).GetSharedLinkAsync("abc", password: null, includeAlbumAssets: false);
+
+        Assert.Single(handler.Requests);
     }
 
     [Fact]
@@ -138,17 +161,52 @@ public class ImmichClientTests
     }
 
     [Fact]
-    public async Task GetSharedLink_PassesPasswordAsQueryParam()
+    public async Task GetSharedLink_LogsInWithPassword_AndSendsTheCookieOn()
     {
-        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(HttpStatusCode.OK,
-            """{ "key": "abc", "type": "INDIVIDUAL", "assets": [], "expiresAt": null }"""));
+        string? loginBody = null;
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            var url = req.RequestUri!.AbsolutePath;
+            if (url.EndsWith("/shared-links/login"))
+            {
+                loginBody = req.Content!.ReadAsStringAsync().Result;
+                var res = StubHttpMessageHandler.Json(HttpStatusCode.Created, "{}");
+                res.Headers.Add("Set-Cookie", "immich_shared_link_token=tok; Path=/; HttpOnly; SameSite=Lax");
+                return res;
+            }
+            return StubHttpMessageHandler.Json(HttpStatusCode.OK,
+                url.EndsWith("/shared-links/me") ? AlbumLink : "[]");
+        });
 
-        var client = BuildClient(handler);
-        await client.GetSharedLinkAsync("abc", password: "hunter2");
+        var result = await BuildClient(handler).GetSharedLinkAsync("abc", password: "hunter2");
 
-        var url = handler.Requests[0].RequestUri!.ToString();
-        Assert.Contains("password=hunter2", url);
-        Assert.Contains("key=abc", url);
+        Assert.Equal("""{"password":"hunter2"}""", loginBody);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.All(handler.Requests, r => Assert.DoesNotContain("hunter2", r.RequestUri!.ToString()));
+        Assert.All(handler.Requests.Skip(1), r =>
+            Assert.Equal("immich_shared_link_token=tok", Assert.Single(r.Headers.GetValues("Cookie"))));
+        Assert.Equal("immich_shared_link_token=tok", result.AuthCookie);
+    }
+
+    [Fact]
+    public async Task GetSharedLink_IgnoresOldPassword_WhenShareNoLongerHasOne()
+    {
+        var handler = new StubHttpMessageHandler(req => req.RequestUri!.AbsolutePath.EndsWith("/login")
+            ? StubHttpMessageHandler.Json(HttpStatusCode.BadRequest, """{ "message": "Shared link is not password protected" }""")
+            : StubHttpMessageHandler.Json(HttpStatusCode.OK, """{ "key": "abc", "type": "INDIVIDUAL", "assets": [] }"""));
+
+        var result = await BuildClient(handler).GetSharedLinkAsync("abc", password: "old");
+
+        Assert.Null(result.AuthCookie);
+    }
+
+    [Fact]
+    public async Task GetAssetMeta_Throws_WhenAssetIsNotInTheShare()
+    {
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(HttpStatusCode.BadRequest, "{}"));
+
+        await Assert.ThrowsAsync<AssetNotAvailableException>(() => BuildClient(handler)
+            .GetAssetMetaAsync("11111111-1111-1111-1111-111111111111", "abc", KeyType.Key));
     }
 
     [Theory]

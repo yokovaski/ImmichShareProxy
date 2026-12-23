@@ -18,7 +18,9 @@ builder.Services
     .Bind(builder.Configuration.GetSection(IppOptions.SectionName));
 
 builder.Services
-    .AddHttpClient<ImmichClient>(ImmichClient.HttpClientName);
+    .AddHttpClient<ImmichClient>(ImmichClient.HttpClientName)
+    // No cookie jar: it is shared by all requests, so one visitor's share login would unlock the share for everyone.
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseCookies = false });
 
 builder.Services.AddScoped<ShareMapper>();
 builder.Services.AddScoped<ZipStreamer>();

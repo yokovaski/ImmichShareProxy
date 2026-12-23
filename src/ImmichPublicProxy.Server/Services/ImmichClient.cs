@@ -62,121 +62,131 @@ public sealed partial class ImmichClient
         }
     }
 
+    /// <summary>
+    /// Looks up a share and checks its password. Immich itself enforces the password only on this lookup, not on the
+    /// asset endpoints, so every request for an asset must go through here first.
+    /// </summary>
+    /// <param name="includeAlbumAssets">
+    /// List the assets of an album share (one request per month of photos). Not needed to serve a single asset:
+    /// use <see cref="GetAssetMetaAsync"/> for that, which Immich limits to the assets of the share.
+    /// </param>
     public async Task<SharedLinkResult> GetSharedLinkAsync(
         string key,
         string? password,
         KeyType keyType = KeyType.Key,
+        bool includeAlbumAssets = true,
         CancellationToken ct = default)
     {
         if (!IsValidShareKey(key)) throw new ShareNotFoundException(key);
 
-        var url = BuildPath("shared-links/me", BaseParams(keyType, key, password));
+        var authCookie = string.IsNullOrEmpty(password) ? null : await LoginAsync(key, password, keyType, ct);
 
-        HttpResponseMessage res;
-        try
+        using var res = await SendAsync(HttpMethod.Get, BuildPath("shared-links/me", ShareParams(keyType, key)), authCookie, ct);
+
+        var contentType = res.Content.Headers.ContentType?.MediaType ?? string.Empty;
+        if (!contentType.Contains("application/json", StringComparison.OrdinalIgnoreCase))
         {
-            res = await _http.GetAsync(url, ct);
+            _logger.LogWarning("Unexpected Immich response {Status} for share {Key}", (int)res.StatusCode, key);
+            throw new ShareNotFoundException(key);
         }
-        catch (HttpRequestException ex)
+
+        if (res.StatusCode == HttpStatusCode.Unauthorized)
         {
-            throw new ImmichUnavailableException(_options.Url, ex);
+            if (await IsUnknownShareAsync(res, ct)) throw new ShareNotFoundException(key);
+            if (!string.IsNullOrEmpty(password)) throw new InvalidPasswordException(key);
+            throw new PasswordRequiredException(key);
         }
 
-        using (res)
-        {
-            var contentType = res.Content.Headers.ContentType?.MediaType ?? string.Empty;
-            if (!contentType.Contains("application/json", StringComparison.OrdinalIgnoreCase))
-            {
-                _logger.LogWarning("Unexpected Immich response {Status} for share {Key}", (int)res.StatusCode, key);
-                throw new ShareNotFoundException(key);
-            }
-
-            if (res.StatusCode == HttpStatusCode.Unauthorized)
-            {
-                var err = await res.Content.ReadFromJsonAsync<ImmichErrorDto>(Json, ct);
-                if (err?.Message is "Invalid share key" or "Invalid share slug")
-                {
-                    throw new ShareNotFoundException(key);
-                }
-                if (!string.IsNullOrEmpty(password))
-                {
-                    throw new InvalidPasswordException(key);
-                }
-                throw new PasswordRequiredException(key);
-            }
-
-            if (!res.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("Immich returned {Status} for share {Key}", (int)res.StatusCode, key);
-                throw new ShareNotFoundException(key);
-            }
-
-            var link = await res.Content.ReadFromJsonAsync<SharedLinkDto>(Json, ct);
-            if (link is null) throw new ShareNotFoundException(key);
-
-            if (TryParseExpiry(link.ExpiresAt, out var expires) && expires < DateTimeOffset.UtcNow)
-            {
-                throw new ShareExpiredException(key);
-            }
-
-            if (link.Type == AlbumType.Album && link.Album is not null)
-            {
-                var album = await GetAlbumAsync(link.Album.Id, key, password, keyType, ct);
-                link.Assets = album.Assets;
-            }
-
-            link.Assets = link.Assets.Where(a => !a.IsTrashed).ToList();
-
-            var sortOrder = link.Album?.Order;
-            if (sortOrder == "asc")
-            {
-                link.Assets.Sort((a, b) => string.CompareOrdinal(a.FileCreatedAt, b.FileCreatedAt));
-            }
-            else if (sortOrder == "desc")
-            {
-                link.Assets.Sort((a, b) => string.CompareOrdinal(b.FileCreatedAt, a.FileCreatedAt));
-            }
-
-            return new SharedLinkResult(link, keyType);
-        }
-    }
-
-    public async Task<AlbumDto> GetAlbumAsync(
-        string albumId,
-        string key,
-        string? password,
-        KeyType keyType,
-        CancellationToken ct = default)
-    {
-        var url = BuildPath($"albums/{Uri.EscapeDataString(albumId)}", BaseParams(keyType, key, password));
-        using var res = await _http.GetAsync(url, ct);
         if (!res.IsSuccessStatusCode)
         {
-            throw new ImmichException($"Failed to load album {albumId} (status {(int)res.StatusCode})");
+            _logger.LogWarning("Immich returned {Status} for share {Key}", (int)res.StatusCode, key);
+            throw new ShareNotFoundException(key);
         }
 
-        var album = await res.Content.ReadFromJsonAsync<AlbumDto>(Json, ct);
-        if (album is null || string.IsNullOrEmpty(album.Id))
+        var link = await res.Content.ReadFromJsonAsync<SharedLinkDto>(Json, ct);
+        if (link is null) throw new ShareNotFoundException(key);
+
+        if (TryParseExpiry(link.ExpiresAt, out var expires) && expires < DateTimeOffset.UtcNow)
         {
-            throw new ImmichException($"Invalid album response for {albumId}");
+            throw new ShareExpiredException(key);
         }
-        return album;
+
+        if (includeAlbumAssets && link.Type == AlbumType.Album && link.Album is not null)
+        {
+            link.Assets = await GetAlbumAssetsAsync(link.Album.Id, key, keyType, authCookie, ct);
+        }
+
+        link.Assets = link.Assets.Where(a => !a.IsTrashed && !IsLocked(a)).ToList();
+
+        var sortOrder = link.Album?.Order;
+        if (sortOrder == "asc")
+        {
+            link.Assets.Sort((a, b) => string.CompareOrdinal(a.FileCreatedAt, b.FileCreatedAt));
+        }
+        else if (sortOrder == "desc")
+        {
+            link.Assets.Sort((a, b) => string.CompareOrdinal(b.FileCreatedAt, a.FileCreatedAt));
+        }
+
+        return new SharedLinkResult(link, keyType, authCookie);
+    }
+
+    /// <summary>
+    /// Exchanges the share password for Immich's shared-link cookie (Immich 3 dropped the password query parameter).
+    /// Returns null when the share has no password (any more).
+    /// </summary>
+    private async Task<string?> LoginAsync(string key, string password, KeyType keyType, CancellationToken ct)
+    {
+        using var res = await SendAsync(HttpMethod.Post, BuildPath("shared-links/login", ShareParams(keyType, key)),
+            authCookie: null, ct, JsonContent.Create(new { password }));
+
+        if (res.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            if (await IsUnknownShareAsync(res, ct)) throw new ShareNotFoundException(key);
+            throw new InvalidPasswordException(key);
+        }
+
+        // 400: "Shared link is not password protected". The lookup that follows decides.
+        if (!res.IsSuccessStatusCode) return null;
+
+        if (!res.Headers.TryGetValues("Set-Cookie", out var cookies)) return null;
+        return string.Join("; ", cookies.Select(c => c.Split(';', 2)[0]));
+    }
+
+    /// <summary>
+    /// Lists an album's assets through the timeline endpoints, as Immich's own web app does for shared albums
+    /// (Immich 3 dropped <c>assets</c> from the album response). These carry no file name, mime type or description:
+    /// use <see cref="GetAssetMetaAsync"/> when those are needed. Fails as a whole rather than return part of an album.
+    /// </summary>
+    private async Task<List<AssetDto>> GetAlbumAssetsAsync(
+        string albumId, string key, KeyType keyType, string? authCookie, CancellationToken ct)
+    {
+        var album = ShareParams(keyType, key).Append(("albumId", albumId)).ToArray();
+        var buckets = await GetJsonAsync<List<TimeBucketDto>>(BuildPath("timeline/buckets", album), authCookie, ct);
+
+        var assets = new List<AssetDto>();
+        foreach (var bucket in buckets)
+        {
+            // The explicit UTC form: a bare date is read in the database's time zone, which can select another month.
+            var timeBucket = bucket.TimeBucket.Length == 10 ? bucket.TimeBucket + "T00:00:00.000Z" : bucket.TimeBucket;
+            var page = await GetJsonAsync<TimeBucketAssetsDto>(
+                BuildPath("timeline/bucket", album.Append(("timeBucket", timeBucket))), authCookie, ct);
+            assets.AddRange(page.ToAssets());
+        }
+        return assets;
     }
 
     public async Task<AssetDto> GetAssetMetaAsync(
         string assetId,
         string key,
         KeyType keyType,
+        string? authCookie = null,
         CancellationToken ct = default)
     {
         if (!IsValidAssetId(assetId)) throw new AssetNotAvailableException(assetId, "invalid id format");
 
-        var url = BuildPath($"assets/{Uri.EscapeDataString(assetId)}", new (string Key, string? Value)[]
-        {
-            (keyType.ToQueryParam(), key),
-        });
-
-        using var res = await _http.GetAsync(url, ct);
+        using var res = await SendAsync(HttpMethod.Get,
+            BuildPath($"assets/{Uri.EscapeDataString(assetId)}", ShareParams(keyType, key)), authCookie, ct);
         if (!res.IsSuccessStatusCode)
         {
             throw new AssetNotAvailableException(assetId, $"Immich status {(int)res.StatusCode}");
@@ -184,18 +194,68 @@ public sealed partial class ImmichClient
 
         var meta = await res.Content.ReadFromJsonAsync<AssetDto>(Json, ct);
         if (meta is null) throw new AssetNotAvailableException(assetId, "empty response");
-        if (meta.IsTrashed || string.Equals(meta.Visibility, "locked", StringComparison.OrdinalIgnoreCase))
+        if (meta.IsTrashed || IsLocked(meta))
         {
             throw new AssetNotAvailableException(assetId, "trashed or locked");
         }
         return meta;
     }
 
+    private static bool IsLocked(AssetDto asset) =>
+        string.Equals(asset.Visibility, "locked", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<bool> IsUnknownShareAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        try
+        {
+            var err = await res.Content.ReadFromJsonAsync<ImmichErrorDto>(Json, ct);
+            return err?.Message is "Invalid share key" or "Invalid share slug";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpMethod method, string url, string? authCookie, CancellationToken ct, HttpContent? content = null)
+    {
+        using var req = new HttpRequestMessage(method, url) { Content = content };
+        AddAuthCookie(req, authCookie);
+        try
+        {
+            return await _http.SendAsync(req, ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new ImmichUnavailableException(_options.Url, ex);
+        }
+    }
+
+    private async Task<T> GetJsonAsync<T>(string url, string? authCookie, CancellationToken ct)
+    {
+        using var res = await SendAsync(HttpMethod.Get, url, authCookie, ct);
+        try
+        {
+            res.EnsureSuccessStatusCode();
+            return await res.Content.ReadFromJsonAsync<T>(Json, ct) ?? throw new JsonException("empty response");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        {
+            throw new ImmichUnavailableException(_options.Url, ex);
+        }
+    }
+
+    private static void AddAuthCookie(HttpRequestMessage req, string? authCookie)
+    {
+        if (!string.IsNullOrEmpty(authCookie)) req.Headers.TryAddWithoutValidation("Cookie", authCookie);
+    }
+
     public async Task<AssetStreamResult> StreamAssetAsync(
         AssetDto asset,
         string key,
         KeyType keyType,
-        string? password,
+        string? authCookie,
         ImageSize size,
         string? range,
         bool downloadOriginalPhoto,
@@ -206,13 +266,13 @@ public sealed partial class ImmichClient
         var query = new List<(string, string?)>
         {
             (keyType.ToQueryParam(), key),
-            ("password", password),
         };
         if (sizeQuery is not null) query.Add(("size", sizeQuery));
 
         var url = BuildPath($"assets/{Uri.EscapeDataString(asset.Id)}{subpath}", query);
 
-        var req = new HttpRequestMessage(HttpMethod.Get, url);
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuthCookie(req, authCookie);
         var servingVideoPlayback = subpath == "/video/playback";
         if (servingVideoPlayback)
         {
@@ -275,12 +335,8 @@ public sealed partial class ImmichClient
         return (start, end);
     }
 
-    private static IEnumerable<(string Key, string? Value)> BaseParams(KeyType keyType, string key, string? password) =>
-        new[]
-        {
-            (keyType.ToQueryParam(), (string?)key),
-            ("password", password),
-        };
+    private static (string Key, string? Value)[] ShareParams(KeyType keyType, string key) =>
+        [(keyType.ToQueryParam(), key)];
 
     private static string BuildPath(string path, IEnumerable<(string Key, string? Value)> parameters)
     {
@@ -304,4 +360,5 @@ public sealed partial class ImmichClient
     }
 }
 
-public sealed record SharedLinkResult(SharedLinkDto Link, KeyType KeyType);
+/// <param name="AuthCookie">Immich's cookie for a share with a password: never send it to the visitor.</param>
+public sealed record SharedLinkResult(SharedLinkDto Link, KeyType KeyType, string? AuthCookie = null);

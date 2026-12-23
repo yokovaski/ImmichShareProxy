@@ -64,4 +64,15 @@ public sealed partial class FilenameSanitizer
         }
         throw new InvalidOperationException("Unable to generate unique filename");
     }
+
+    /// <summary>
+    /// Content-Disposition for a download. Headers are ASCII only, so a name with accents or emoji also needs the
+    /// encoded <c>filename*</c> form; sent as is, it makes Kestrel fail the whole response.
+    /// </summary>
+    public static string AttachmentHeader(string fileName)
+    {
+        var header = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("attachment");
+        header.SetHttpFileName(fileName);
+        return header.ToString();
+    }
 }

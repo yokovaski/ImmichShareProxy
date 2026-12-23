@@ -20,6 +20,8 @@ public sealed class NullSharePasswordStore : ISharePasswordStore
 public sealed class SharePasswordStore : ISharePasswordStore
 {
     public const string CookiePrefix = "ipp_s_";
+    // The gallery loads its data from /api/share and /api/s, and slug downloads are under /s, so "/share" is too narrow.
+    public const string CookiePath = "/";
     public const string DataProtectionPurpose = "ipp.share-password.v1";
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(1);
 
@@ -66,7 +68,7 @@ public sealed class SharePasswordStore : ISharePasswordStore
         {
             HttpOnly = true,
             SameSite = SameSiteMode.Strict,
-            Path = "/share",
+            Path = CookiePath,
         });
     }
 
@@ -77,7 +79,7 @@ public sealed class SharePasswordStore : ISharePasswordStore
         HttpOnly = true,
         Secure = context.Request.IsHttps,
         SameSite = SameSiteMode.Strict,
-        Path = "/share",
+        Path = CookiePath,
         MaxAge = SessionLifetime,
         Expires = DateTimeOffset.UtcNow.Add(SessionLifetime),
     };

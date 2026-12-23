@@ -54,7 +54,7 @@ public sealed class ShareController(
         SharedLinkResult share;
         try
         {
-            share = await immich.GetSharedLinkAsync(key, stored, keyType, ct);
+            share = await immich.GetSharedLinkAsync(key, stored, keyType, ct: ct);
         }
         catch (PasswordRequiredException) { return Unauthorized(); }
         catch (InvalidPasswordException) { return Unauthorized(); }
@@ -71,7 +71,7 @@ public sealed class ShareController(
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "download_all_disabled" });
         }
 
-        await zipStreamer.StreamAsync(HttpContext, share, key, stored, ct);
+        await zipStreamer.StreamAsync(HttpContext, share, key, ct);
         return new EmptyResult();
     }
 
@@ -83,7 +83,7 @@ public sealed class ShareController(
 
         try
         {
-            var result = await immich.GetSharedLinkAsync(key, stored, keyType, ct);
+            var result = await immich.GetSharedLinkAsync(key, stored, keyType, ct: ct);
             return Ok(mapper.Build(result, key));
         }
         catch (PasswordRequiredException)
