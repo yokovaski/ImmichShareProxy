@@ -89,7 +89,7 @@ public sealed class AssetController(
             // Photo route + original size = download, also for a video. The other cases show it in the gallery.
             var range = Request.Headers.Range.ToString();
             stream = isDownload
-                ? await immich.StreamDownloadAsync(asset, key, keyType, share.AuthCookie, _ipp.HeicAsJpeg, range, ct)
+                ? await immich.StreamDownloadAsync(asset, key, share, _ipp.HeicAsJpeg, range, ct)
                 : await immich.StreamAssetAsync(
                     asset, key, keyType, share.AuthCookie, size, range, _ipp.DownloadOriginalPhoto, ct);
         }
