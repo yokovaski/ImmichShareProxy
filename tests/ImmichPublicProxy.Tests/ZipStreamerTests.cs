@@ -34,7 +34,8 @@ public class ZipStreamerTests
     }
 
     private static async Task<List<(string Name, string Content, DateTime Date)>> Zip(
-        IppOptions options, List<AssetDto> assets, Func<HttpRequestMessage, HttpResponseMessage> immich)
+        IppOptions options, List<AssetDto> assets, Func<HttpRequestMessage, HttpResponseMessage> immich,
+        bool allowDownload = true)
     {
         var client = new ImmichClient(new HttpClient(new StubHttpMessageHandler(immich)),
             Microsoft.Extensions.Options.Options.Create(new ImmichOptions { Url = "http://immich.test" }),
@@ -43,7 +44,7 @@ public class ZipStreamerTests
         var body = new MemoryStream();
         var context = new DefaultHttpContext { Response = { Body = body } };
 
-        await streamer.StreamAsync(context, new SharedLinkResult(new SharedLinkDto { Assets = assets }, KeyType.Key), "abc", default);
+        await streamer.StreamAsync(context, new SharedLinkResult(new SharedLinkDto { Assets = assets, AllowDownload = allowDownload }, KeyType.Key), "abc", default);
 
         using var zip = new ZipFile(new MemoryStream(body.ToArray()));
         Assert.True(zip.TestArchive(testData: true));
@@ -78,6 +79,18 @@ public class ZipStreamerTests
                 : File(req, "image/heic", "original"));
 
         Assert.Equal([("IMG_1.HEIC", "original")], files.Select(f => (f.Name, f.Content)));
+    }
+
+    [Fact]
+    public async Task HeicIsNotServedAsJpeg_WhenTheShareHasDownloadsOff()
+    {
+        var files = await Zip(new IppOptions { AllowDownloadAll = DownloadAll.Always }, [Heic(A, "IMG_1.HEIC")], req =>
+        {
+            Assert.DoesNotContain("fullsize", req.RequestUri!.Query);
+            return StubHttpMessageHandler.Json(HttpStatusCode.BadRequest, "{}"); // Immich refuses the original
+        }, allowDownload: false);
+
+        Assert.Empty(files);
     }
 
     [Fact]

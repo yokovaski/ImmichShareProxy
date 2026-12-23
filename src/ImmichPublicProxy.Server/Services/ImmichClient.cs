@@ -305,18 +305,20 @@ public sealed partial class ImmichClient
     /// Needs an asset with its details (<see cref="GetAssetMetaAsync"/>). The response's content type tells which it is.
     /// </summary>
     public async Task<AssetStreamResult> StreamDownloadAsync(
-        AssetDto asset, string key, KeyType keyType, string? authCookie, bool heicAsJpeg, string? range = null,
+        AssetDto asset, string key, SharedLinkResult share, bool heicAsJpeg, string? range = null,
         CancellationToken ct = default)
     {
-        if (heicAsJpeg && IsHeic(asset))
+        // Immich refuses the original when a share has downloads off, but would still serve the full-size JPEG:
+        // it counts that as viewing. So only take the JPEG when downloads are allowed.
+        if (heicAsJpeg && share.Link.AllowDownload == true && IsHeic(asset))
         {
-            var jpeg = await TryStreamFullSizeJpegAsync(asset, key, keyType, authCookie, range, ct);
+            var jpeg = await TryStreamFullSizeJpegAsync(asset, key, share.KeyType, share.AuthCookie, range, ct);
             if (jpeg is not null) return jpeg;
             _logger.LogWarning("No full-size JPEG for asset {AssetId}, sending the original HEIC. " +
                 "Immich's Generate Thumbnails job (Missing) creates it.", asset.Id);
         }
 
-        return await StreamAssetAsync(asset, key, keyType, authCookie, ImageSize.Original, range,
+        return await StreamAssetAsync(asset, key, share.KeyType, share.AuthCookie, ImageSize.Original, range,
             downloadOriginalPhoto: true, ct);
     }
 
