@@ -15,6 +15,39 @@ public sealed class ExifInfoDto
 
     [JsonPropertyName("orientation")]
     public string? Orientation { get; set; }
+
+    [JsonPropertyName("make")]
+    public string? Make { get; set; }
+
+    [JsonPropertyName("model")]
+    public string? Model { get; set; }
+
+    [JsonPropertyName("lensModel")]
+    public string? LensModel { get; set; }
+
+    [JsonPropertyName("dateTimeOriginal")]
+    public string? DateTimeOriginal { get; set; }
+
+    [JsonPropertyName("timeZone")]
+    public string? TimeZone { get; set; }
+
+    [JsonPropertyName("exposureTime")]
+    public string? ExposureTime { get; set; }
+
+    [JsonPropertyName("fNumber")]
+    public double? FNumber { get; set; }
+
+    [JsonPropertyName("focalLength")]
+    public double? FocalLength { get; set; }
+
+    [JsonPropertyName("iso")]
+    public double? Iso { get; set; }
+
+    [JsonPropertyName("latitude")]
+    public double? Latitude { get; set; }
+
+    [JsonPropertyName("longitude")]
+    public double? Longitude { get; set; }
 }
 
 public sealed class AssetDto
@@ -134,6 +167,9 @@ public sealed class SharedLinkDto
 
     [JsonPropertyName("allowDownload")]
     public bool? AllowDownload { get; set; }
+
+    [JsonPropertyName("showMetadata")]
+    public bool? ShowMetadata { get; set; }
 
     [JsonPropertyName("album")]
     public SharedLinkAlbumDto? Album { get; set; }

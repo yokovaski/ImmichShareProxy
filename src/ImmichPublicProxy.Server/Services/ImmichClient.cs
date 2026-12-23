@@ -306,14 +306,17 @@ public sealed partial class ImmichClient
     /// </summary>
     public async Task<AssetStreamResult> StreamDownloadAsync(
         AssetDto asset, string key, SharedLinkResult share, bool heicAsJpeg, string? range = null,
-        CancellationToken ct = default)
+        string? ifRange = null, CancellationToken ct = default)
     {
         // Immich refuses the original when a share has downloads off, but would still serve the full-size JPEG:
         // it counts that as viewing. So only take the JPEG when downloads are allowed.
         if (heicAsJpeg && share.Link.AllowDownload == true && IsHeic(asset))
         {
-            var jpeg = await TryStreamFullSizeJpegAsync(asset, key, share.KeyType, share.AuthCookie, range, ct);
-            if (jpeg is not null) return jpeg;
+            var exif = share.Link.ShowMetadata == true ? await TryBuildExifAsync(asset, key, share, ct) : null;
+            // With EXIF the positions in the file shift, so then the range is cut here instead of by Immich.
+            var jpeg = await TryStreamFullSizeJpegAsync(
+                asset, key, share.KeyType, share.AuthCookie, exif is null ? range : null, ct);
+            if (jpeg is not null) return exif is null ? jpeg : await InsertExifAsync(jpeg, exif, range, ifRange, ct);
             _logger.LogWarning("No full-size JPEG for asset {AssetId}, sending the original HEIC. " +
                 "Immich's Generate Thumbnails job (Missing) creates it.", asset.Id);
         }
@@ -340,6 +343,72 @@ public sealed partial class ImmichClient
             return null;
         }
         return AssetStreamResult.FromResponse(res, await res.Content.ReadAsStreamAsync(ct));
+    }
+
+    /// <summary>EXIF is an extra: without it the photo is still worth sending.</summary>
+    private async Task<byte[]?> TryBuildExifAsync(AssetDto asset, string key, SharedLinkResult share, CancellationToken ct)
+    {
+        try
+        {
+            // The photos in a share of single assets can come without these details.
+            if (asset.ExifInfo?.DateTimeOriginal is null)
+                asset = await GetAssetMetaAsync(asset.Id, key, share.KeyType, share.AuthCookie, ct);
+            return ExifWriter.Build(asset);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "No EXIF for asset {AssetId}, sending the JPEG without it", asset.Id);
+            return null;
+        }
+    }
+
+    private static async Task<AssetStreamResult> InsertExifAsync(
+        AssetStreamResult jpeg, byte[] exif, string? range, string? ifRange, CancellationToken ct)
+    {
+        try
+        {
+            // EXIF belongs right after the two bytes that start a JPEG.
+            var start = new byte[2];
+            await jpeg.Stream.ReadExactlyAsync(start, ct);
+            byte[] head = start is [0xFF, 0xD8] ? [.. start, .. exif] : start;
+
+            var total = jpeg.ContentLength + head.Length - start.Length;
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(exif), 0, 8);
+            var etag = jpeg.ETag is { Length: > 0 } original ? $"{original.TrimEnd('"')}-{hash}\"" : null;
+
+            // If-Range: resume only when the client's first part came from this same version of the file.
+            var part = ifRange is not { Length: > 0 } || ifRange == etag ? ParseSingleRange(range, total) : null;
+            return new AssetStreamResult
+            {
+                Response = jpeg.Response,
+                Stream = part is var (from, to)
+                    ? new SplicedStream(head, jpeg.Stream, from, to - from + 1)
+                    : new SplicedStream(head, jpeg.Stream),
+                ContentType = jpeg.ContentType,
+                ContentLength = part is var (a, b) ? b - a + 1 : total,
+                ContentRange = part is var (c, d) ? $"bytes {c}-{d}/{total}" : null,
+                AcceptRanges = "bytes",
+                ETag = etag,
+                CacheControl = jpeg.CacheControl,
+                StatusCode = part is null ? 200 : 206,
+            };
+        }
+        catch
+        {
+            await jpeg.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Null for no range or one that cannot be met: then the whole file is sent, which HTTP allows.</summary>
+    private static (long From, long To)? ParseSingleRange(string? range, long? total)
+    {
+        if (total is not > 0 || !RangeHeaderValue.TryParse(range, out var header) || header.Unit != "bytes"
+            || header.Ranges.Count != 1) return null;
+        var asked = header.Ranges.First();
+        var from = asked.From ?? Math.Max(0, total.Value - (asked.To ?? 0));
+        var to = asked.From is null ? total.Value - 1 : Math.Min(asked.To ?? long.MaxValue, total.Value - 1);
+        return from <= to ? (from, to) : null;
     }
 
     private static bool IsHeic(AssetDto asset) =>
