@@ -75,7 +75,7 @@ public sealed class ZipStreamer(
             {
                 details = await GetDetailsAsync(asset, share, requestedKey, ct);
                 source = await immich.StreamDownloadAsync(
-                    details, requestedKey, share, _ipp.HeicAsJpeg, range: null, ct);
+                    details, requestedKey, share, _ipp.HeicAsJpeg, ct: ct);
             }
             catch (Exception ex) when (ex is ImmichException or HttpRequestException
                 || (ex is OperationCanceledException && !ct.IsCancellationRequested)) // Immich timed out
