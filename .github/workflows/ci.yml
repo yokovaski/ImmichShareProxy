@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  server:
+    name: Server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test ImmichPublicProxy.slnx --configuration Release
+
+  client:
+    name: Client type check and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: src/ImmichPublicProxy.Client
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: src/ImmichPublicProxy.Client/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --tag immich-public-proxy:ci .
+      # The health check answers even without an Immich server, so this proves that the image starts.
+      - name: Start the image
+        run: |
+          docker run --detach --name ipp --publish 3000:3000 --env Immich__Url=http://localhost:2283 immich-public-proxy:ci
+          curl --fail --silent --show-error --retry 15 --retry-delay 1 --retry-all-errors http://localhost:3000/healthcheck
+          curl --fail --silent --show-error http://localhost:3000/share/test | grep --quiet '<script'
+      - name: Container log
+        if: failure()
+        run: docker logs ipp
