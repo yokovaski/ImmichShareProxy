@@ -56,6 +56,7 @@ Configure your Immich URL via `Immich__Url`. Data Protection keys persist on the
 | `Immich:Url` | Base URL of your Immich server |
 | `Ipp:Port` | Listen port (default 3000) |
 | `Ipp:AllowDownloadAll` | `disabled` / `perImmich` / `always` |
+| `Ipp:HeicAsJpeg` | Download HEIC photos as full-size JPEG (default `true`). Needs full-size images enabled in Immich, with JPEG as the format; photos without one are downloaded as HEIC |
 | `Ipp:PublicBaseUrl` | Used to build absolute share links |
 | `Ipp:ResponseHeaders` | Extra static response headers |
 

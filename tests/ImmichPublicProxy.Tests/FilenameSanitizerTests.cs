@@ -64,4 +64,15 @@ public class FilenameSanitizerTests
         Assert.Contains(expected, header);
         Assert.True(header.All(char.IsAscii));
     }
+
+    [Theory]
+    [InlineData("IMG_1.HEIC", "image/jpeg", "IMG_1.jpg")]
+    [InlineData("IMG_1.JPG", "image/jpeg", "IMG_1.JPG")]
+    [InlineData("scan.jpeg", "image/jpeg", "scan.jpeg")]
+    [InlineData("IMG_1.HEIC", "image/heic", "IMG_1.HEIC")]
+    [InlineData("IMG_2.MOV", "video/mp4", "IMG_2.mp4")]
+    [InlineData("IMG_2.MOV", "video/quicktime", "IMG_2.MOV")]
+    [InlineData("11111111-1111-1111-1111-111111111111", "image/jpeg; q=1", "11111111-1111-1111-1111-111111111111.jpg")]
+    public void MatchExtension_FollowsWhatIsSent(string name, string contentType, string expected) =>
+        Assert.Equal(expected, FilenameSanitizer.MatchExtension(name, contentType));
 }
