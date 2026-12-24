@@ -34,9 +34,11 @@ function buildLightbox() {
   instance.addFilter('domItemData', (itemData, _element, linkEl) => {
     if (linkEl) {
       const dl = linkEl.dataset.pswpDownloadUrl
+      const un = linkEl.dataset.pswpUnconvertedUrl
       const fn = linkEl.dataset.pswpFilename
       const vs = linkEl.dataset.pswpVideoSrc
       if (dl) (itemData as Record<string, unknown>).downloadUrl = dl
+      if (un) (itemData as Record<string, unknown>).unconvertedUrl = un
       if (fn) (itemData as Record<string, unknown>).originalFileName = fn
       if (vs) (itemData as Record<string, unknown>).videoSrc = vs
     }
@@ -73,6 +75,26 @@ function buildLightbox() {
         })
       },
     })
+
+    instance.pswp?.ui?.registerElement({
+      name: 'download-unconverted',
+      className: 'pswp-download-unconverted',
+      title: 'Download the original file',
+      order: 7,
+      isButton: true,
+      tagName: 'a',
+      html: 'Original',
+      onInit: (el, pswp) => {
+        el.setAttribute('download', '')
+        el.setAttribute('target', '_blank')
+        el.setAttribute('rel', 'noopener')
+        pswp.on('change', () => {
+          const url = (pswp.currSlide?.data as any)?.unconvertedUrl
+          el.style.display = url ? '' : 'none'
+          if (url) el.setAttribute('href', url)
+        })
+      },
+    })
   })
 
   instance.on('beforeOpen', () => emit('lightbox-open'))
@@ -105,6 +127,7 @@ watch(() => props.items, rebuild, { deep: false })
       :data-pswp-height="item.height"
       :data-pswp-index="index"
       :data-pswp-download-url="item.originalUrl"
+      :data-pswp-unconverted-url="item.unconvertedUrl ?? undefined"
       :data-pswp-filename="item.originalFileName ?? undefined"
       class="psw-item relative block aspect-square overflow-hidden bg-neutral-900 rounded-sm"
     >

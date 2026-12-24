@@ -411,7 +411,7 @@ public sealed partial class ImmichClient
         return from <= to ? (from, to) : null;
     }
 
-    private static bool IsHeic(AssetDto asset) =>
+    internal static bool IsHeic(AssetDto asset) =>
         asset.OriginalMimeType?.ToLowerInvariant() is "image/heic" or "image/heif"
         || Path.GetExtension(asset.OriginalFileName)?.ToLowerInvariant() is ".heic" or ".heif" or ".hif";
 

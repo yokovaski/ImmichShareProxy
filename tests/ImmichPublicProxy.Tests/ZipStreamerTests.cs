@@ -35,14 +35,14 @@ public class ZipStreamerTests
 
     private static async Task<List<(string Name, string Content, DateTime Date)>> Zip(
         IppOptions options, List<AssetDto> assets, Func<HttpRequestMessage, HttpResponseMessage> immich,
-        bool allowDownload = true)
+        bool allowDownload = true, string query = "")
     {
         var client = new ImmichClient(new HttpClient(new StubHttpMessageHandler(immich)),
             Microsoft.Extensions.Options.Options.Create(new ImmichOptions { Url = "http://immich.test" }),
             NullLogger<ImmichClient>.Instance);
         var streamer = new ZipStreamer(client, new FilenameSanitizer(), new Snapshot(options), NullLogger<ZipStreamer>.Instance);
         var body = new MemoryStream();
-        var context = new DefaultHttpContext { Response = { Body = body } };
+        var context = new DefaultHttpContext { Response = { Body = body }, Request = { QueryString = new QueryString(query) } };
 
         await streamer.StreamAsync(context, new SharedLinkResult(new SharedLinkDto { Assets = assets, AllowDownload = allowDownload }, KeyType.Key), "abc", default);
 
@@ -91,6 +91,18 @@ public class ZipStreamerTests
         }, allowDownload: false);
 
         Assert.Empty(files);
+    }
+
+    [Fact]
+    public async Task HeicStaysHeic_WhenTheVisitorAsksForOriginals()
+    {
+        var files = await Zip(new IppOptions(), [Heic(A, "IMG_1.HEIC")], req =>
+        {
+            Assert.EndsWith("/original", req.RequestUri!.AbsolutePath);
+            return File(req, "image/heic", "original");
+        }, query: "?format=original");
+
+        Assert.Equal([("IMG_1.HEIC", "original")], files.Select(f => (f.Name, f.Content)));
     }
 
     [Fact]

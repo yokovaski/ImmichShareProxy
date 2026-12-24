@@ -9,6 +9,8 @@ export interface ShareItem {
   thumbnailUrl: string
   previewUrl: string
   originalUrl: string
+  /** The file as uploaded; null when originalUrl gives that already. */
+  unconvertedUrl?: string | null
   videoUrl?: string | null
 }
 
@@ -20,6 +22,7 @@ export interface ShareResponse {
   requiresPassword: boolean
   allowDownload: boolean
   allowDownloadAll: boolean
+  offerOriginals: boolean
   items: ShareItem[]
 }
 
