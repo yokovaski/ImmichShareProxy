@@ -55,12 +55,20 @@ watch(
         <p v-if="share.description" class="whitespace-pre-line text-sm opacity-80">{{ share.description }}</p>
       </header>
 
-      <div v-if="share.allowDownloadAll" class="mb-4">
+      <div v-if="share.allowDownloadAll" class="mb-4 flex flex-wrap gap-2">
         <a
           :href="downloadAllUrl(share.key, share.keyType)"
           class="inline-flex items-center gap-2 rounded bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20"
         >
           Download all
+        </a>
+        <a
+          v-if="share.offerOriginals"
+          :href="downloadAllUrl(share.key, share.keyType, true)"
+          title="The files as uploaded: iPhone photos stay HEIC instead of becoming JPEG"
+          class="inline-flex items-center gap-2 rounded border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10"
+        >
+          Download originals
         </a>
       </div>
 

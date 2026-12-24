@@ -35,6 +35,30 @@ public class ShareMapperTests
     }
 
     [Theory]
+    [InlineData("image/heic", AssetType.Image, true, true, true)]
+    [InlineData(null, AssetType.Image, true, true, true)] // album: type unknown
+    [InlineData("image/jpeg", AssetType.Image, true, true, false)]
+    [InlineData(null, AssetType.Video, true, true, false)]
+    [InlineData("image/heic", AssetType.Image, false, true, false)]
+    [InlineData("image/heic", AssetType.Image, true, false, false)]
+    public void Offers_originals_only_where_a_download_can_differ(
+        string? mime, AssetType type, bool allowDownload, bool heicAsJpeg, bool offered)
+    {
+        var link = new SharedLinkDto
+        {
+            AllowDownload = allowDownload,
+            Assets = [new AssetDto { Id = Id, Type = type, OriginalMimeType = mime }],
+        };
+
+        var response = new ShareMapper(new Snapshot(new IppOptions { HeicAsJpeg = heicAsJpeg }))
+            .Build(new SharedLinkResult(link, KeyType.Slug), "kitchen");
+
+        Assert.Equal(offered, response.OfferOriginals);
+        Assert.Equal(offered ? $"/share/photo/s/kitchen/{Id}/original?format=original" : null,
+            response.Items.Single().UnconvertedUrl);
+    }
+
+    [Theory]
     [InlineData("/share/photo/{key}/{id}/{size}")]
     [InlineData("/share/video/{key}/{id}/{size}")]
     [InlineData("/share/photo/s/{key}/{id}/{size}")]

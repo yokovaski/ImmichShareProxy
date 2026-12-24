@@ -304,3 +304,13 @@ code {
     border-right-color: var(--border);
   }
 }
+
+/* A text button between PhotoSwipe's icon buttons, which are 50px wide and 60px high. */
+.pswp .pswp-download-unconverted {
+  width: auto;
+  padding: 0 10px;
+  color: #fff;
+  font-size: 14px;
+  line-height: 60px;
+  text-decoration: none;
+}

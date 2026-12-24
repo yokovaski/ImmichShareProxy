@@ -30,6 +30,7 @@ public sealed class ZipStreamer(
         CancellationToken ct)
     {
         var link = share.Link;
+        var heicAsJpeg = _ipp.HeicAsJpeg && !DownloadFormat.WantsOriginal(context.Request);
 
         var bufferingFeature = context.Features.Get<IHttpResponseBodyFeature>();
         bufferingFeature?.DisableBuffering();
@@ -75,7 +76,7 @@ public sealed class ZipStreamer(
             {
                 details = await GetDetailsAsync(asset, share, requestedKey, ct);
                 source = await immich.StreamDownloadAsync(
-                    details, requestedKey, share, _ipp.HeicAsJpeg, ct: ct);
+                    details, requestedKey, share, heicAsJpeg, ct: ct);
             }
             catch (Exception ex) when (ex is ImmichException or HttpRequestException
                 || (ex is OperationCanceledException && !ct.IsCancellationRequested)) // Immich timed out

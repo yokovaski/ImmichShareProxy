@@ -51,8 +51,9 @@ export async function unlockShare(
   }
 }
 
-export function downloadAllUrl(key: string, keyType: 'key' | 'slug' = 'key'): string {
-  return keyType === 'slug'
+export function downloadAllUrl(key: string, keyType: 'key' | 'slug' = 'key', originals = false): string {
+  const url = keyType === 'slug'
     ? `/s/${encodeURIComponent(key)}/download`
     : `/share/${encodeURIComponent(key)}/download`
+  return originals ? `${url}?format=original` : url
 }

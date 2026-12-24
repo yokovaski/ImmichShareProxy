@@ -21,6 +21,8 @@ public sealed class ShareMapper(IOptionsSnapshot<IppOptions> ippOptions)
             _ => false,
         };
 
+        var items = link.Assets.Select(a => Map(a, keyForUrl, result)).ToList();
+
         return new ShareResponse
         {
             Key = keyForUrl,
@@ -32,14 +34,15 @@ public sealed class ShareMapper(IOptionsSnapshot<IppOptions> ippOptions)
             RequiresPassword = false,
             AllowDownload = link.AllowDownload ?? false,
             AllowDownloadAll = allowDownloadAll,
-            Items = link.Assets.Select(a => Map(a, keyForUrl, result.KeyType)).ToList(),
+            OfferOriginals = allowDownloadAll && items.Any(i => i.UnconvertedUrl is not null),
+            Items = items,
         };
     }
 
-    private ShareItemDto Map(AssetDto asset, string key, KeyType keyType)
+    private ShareItemDto Map(AssetDto asset, string key, SharedLinkResult result)
     {
         // The asset routes must know whether to look the share up by key or by slug.
-        var share = keyType == KeyType.Slug ? $"s/{key}" : key;
+        var share = result.KeyType == KeyType.Slug ? $"s/{key}" : key;
         var basePhoto = $"/share/photo/{share}/{asset.Id}";
         var baseVideo = $"/share/video/{share}/{asset.Id}";
         var description = _ipp.ShowMetadata.Description ? asset.ExifInfo?.Description : null;
@@ -58,9 +61,17 @@ public sealed class ShareMapper(IOptionsSnapshot<IppOptions> ippOptions)
             ThumbnailUrl = $"{basePhoto}/thumbnail",
             PreviewUrl = $"{basePhoto}/preview",
             OriginalUrl = $"{basePhoto}/original",
+            UnconvertedUrl = MayBeConverted(asset, result.Link)
+                ? $"{basePhoto}/original?{DownloadFormat.OriginalQuery}"
+                : null,
             VideoUrl = asset.Type == AssetType.Video ? $"{baseVideo}/playback" : null,
         };
     }
+
+    // The photos of an album come without a type, so any of them may be HEIC.
+    private bool MayBeConverted(AssetDto asset, SharedLinkDto link) =>
+        _ipp.HeicAsJpeg && _ipp.DownloadOriginalPhoto && link.AllowDownload == true && asset.Type == AssetType.Image
+        && (ImmichClient.IsHeic(asset) || (asset.OriginalMimeType is null && asset.OriginalFileName is null));
 
     private static (int width, int height) ResolveDimensions(AssetDto asset)
     {
