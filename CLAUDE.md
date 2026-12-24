@@ -82,7 +82,7 @@ Docker: `docker compose up --build`.
 | `GET /s/{key}/download` | slug variant | gated by `Ipp:AllowSlugLinks` |
 | `GET /share/photo/{key}/{id}[/{size}]` | `AssetController.Photo` | size ∈ thumbnail/preview/original |
 | `GET /share/video/{key}/{id}[/{size}]` | `AssetController.Video` | Range header → 206 |
-| `GET /share/photo/s/{key}/{id}[/{size}]` | slug variant | |
+| `GET /share/photo/s/{key}/{id}[/{size}]`, `GET /share/video/s/{key}/{id}[/{size}]` | slug variants | `ShareMapper` must use these for slug shares |
 | `POST /share/unlock` | `UnlockController` | body `{key, password, keyType}` → 200 + cookie / 401 |
 | `GET /api/share/{key}` | `ShareController.GetByKey` | JSON for SPA |
 | `GET /api/s/{key}` | slug variant | |
