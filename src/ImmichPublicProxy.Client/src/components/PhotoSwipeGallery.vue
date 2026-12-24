@@ -5,6 +5,9 @@ import PhotoSwipeVideoPlugin from 'photoswipe-video-plugin'
 import 'photoswipe/style.css'
 import type { ShareItem } from '../api/types'
 
+const downloadIcon =
+  '<path d="M20.5 14.3 17.1 18V10h-2.2v8l-3.4-3.7-1.6 1.4 6.1 6.6 6.1-6.6ZM23.9 23H10.1v2h13.8Z"/>'
+
 const props = defineProps<{
   items: ShareItem[]
   galleryId: string
@@ -48,6 +51,7 @@ function buildLightbox() {
   instance.on('uiRegister', () => {
     instance.pswp?.ui?.registerElement({
       name: 'download-button',
+      title: 'Download',
       order: 8,
       isButton: true,
       tagName: 'a',
@@ -80,10 +84,15 @@ function buildLightbox() {
       name: 'download-unconverted',
       className: 'pswp-download-unconverted',
       title: 'Download the original file',
-      order: 7,
+      order: 9,
       isButton: true,
       tagName: 'a',
-      html: '<span>Original</span>',
+      // PhotoSwipe's own icons are square, so this repeats its markup: the shape, and a copy behind it as outline.
+      // The fixed text length keeps it inside the drawing with any font.
+      html:
+        '<svg aria-hidden="true" class="pswp__icn" viewBox="0 0 92 32" width="92" height="32">'
+        + '<use class="pswp__icn-shadow" href="#pswp__icn-download-unconverted"/>'
+        + `<g id="pswp__icn-download-unconverted">${downloadIcon}<text x="29" y="23" textLength="58" lengthAdjust="spacingAndGlyphs">Original</text></g></svg>`,
       onInit: (el, pswp) => {
         el.setAttribute('download', '')
         el.setAttribute('target', '_blank')
