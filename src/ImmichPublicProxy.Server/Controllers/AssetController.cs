@@ -31,6 +31,11 @@ public sealed class AssetController(
     public Task<IActionResult> PhotoBySlug(string key, string id, string? size, CancellationToken ct) =>
         StreamAsset(key, id, size, KeyType.Slug, AssetType.Image, ct);
 
+    [HttpGet("/share/video/s/{key}/{id}")]
+    [HttpGet("/share/video/s/{key}/{id}/{size}")]
+    public Task<IActionResult> VideoBySlug(string key, string id, string? size, CancellationToken ct) =>
+        StreamAsset(key, id, size, KeyType.Slug, AssetType.Video, ct);
+
     private async Task<IActionResult> StreamAsset(
         string key,
         string id,

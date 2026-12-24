@@ -32,14 +32,16 @@ public sealed class ShareMapper(IOptionsSnapshot<IppOptions> ippOptions)
             RequiresPassword = false,
             AllowDownload = link.AllowDownload ?? false,
             AllowDownloadAll = allowDownloadAll,
-            Items = link.Assets.Select(a => Map(a, keyForUrl)).ToList(),
+            Items = link.Assets.Select(a => Map(a, keyForUrl, result.KeyType)).ToList(),
         };
     }
 
-    private ShareItemDto Map(AssetDto asset, string key)
+    private ShareItemDto Map(AssetDto asset, string key, KeyType keyType)
     {
-        var basePhoto = $"/share/photo/{key}/{asset.Id}";
-        var baseVideo = $"/share/video/{key}/{asset.Id}";
+        // The asset routes must know whether to look the share up by key or by slug.
+        var share = keyType == KeyType.Slug ? $"s/{key}" : key;
+        var basePhoto = $"/share/photo/{share}/{asset.Id}";
+        var baseVideo = $"/share/video/{share}/{asset.Id}";
         var description = _ipp.ShowMetadata.Description ? asset.ExifInfo?.Description : null;
 
         var (width, height) = ResolveDimensions(asset);
