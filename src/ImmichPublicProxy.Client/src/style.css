@@ -305,12 +305,22 @@ code {
   }
 }
 
-/* A text button between PhotoSwipe's icon buttons, which are 50px wide and 60px high. */
+/* A text button between PhotoSwipe's icon buttons, which are 60px high. The label is styled on the inner span:
+   PhotoSwipe resets padding and background of its buttons on hover. The dark label keeps it readable on any photo. */
 .pswp .pswp-download-unconverted {
   width: auto;
-  padding: 0 10px;
+  text-decoration: none;
+}
+.pswp .pswp-download-unconverted span {
+  display: block;
+  margin: 15px 6px;
+  padding: 0 12px;
+  border-radius: 15px;
+  background: rgb(0 0 0 / 0.65);
   color: #fff;
   font-size: 14px;
-  line-height: 60px;
-  text-decoration: none;
+  line-height: 30px;
+}
+.pswp .pswp-download-unconverted:hover span {
+  background: #000;
 }

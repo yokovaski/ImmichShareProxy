@@ -83,7 +83,7 @@ function buildLightbox() {
       order: 7,
       isButton: true,
       tagName: 'a',
-      html: 'Original',
+      html: '<span>Original</span>',
       onInit: (el, pswp) => {
         el.setAttribute('download', '')
         el.setAttribute('target', '_blank')
